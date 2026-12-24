@@ -27,6 +27,17 @@ CARDS = [
     {"name": "Screech", "rarity": "Epic", "weight": 10},
     {"name": "Figure", "rarity": "Legendary", "weight": 4},
     {"name": "A-60", "rarity": "Mythic", "weight": 1},
+    {"name": "Seek", "rarity": "Legendary", "weight": 5},
+    {"name": "Halt", "rarity": "Epic", "weight": 7},
+    {"name": "Dupe", "rarity": "Rare", "weight": 10},
+    {"name": "Hide", "rarity": "Rare", "weight": 10},
+    {"name": "Jack", "rarity": "Epic", "weight": 6},
+    {"name": "Timothy", "rarity": "Common", "weight": 15},
+    {"name": "Snare", "rarity": "Rare", "weight": 8},
+    {"name": "Dread", "rarity": "Legendary", "weight": 3},
+    {"name": "Giggle", "rarity": "Rare", "weight": 9},
+    {"name": "Grumble", "rarity": "Legendary", "weight": 3},
+    {"name": "Gloombats", "rarity": "Epic", "weight": 5},
 ]
 
 def connect():
@@ -48,6 +59,9 @@ def init_db():
                 total_drops INTEGER NOT NULL DEFAULT 0
             )
         """)
+        columns = [row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()]
+        if "coins" not in columns:
+            conn.execute("ALTER TABLE users ADD COLUMN coins INTEGER NOT NULL DEFAULT 0")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS inventory (
                 user_id INTEGER NOT NULL,
@@ -86,6 +100,26 @@ def add_card(user_id, card):
             ON CONFLICT(user_id, card_name) DO UPDATE SET quantity=quantity+1
         """, (user_id, card["name"], card["rarity"]))
         conn.execute("UPDATE users SET total_drops=total_drops+1 WHERE user_id=?", (user_id,))
+
+SELL_PRICES = {"Common": 5, "Rare": 15, "Epic": 40, "Legendary": 100, "Mythic": 300}
+
+def sell_card(user_id, card_name):
+    with connect() as conn:
+        row = conn.execute("SELECT rarity, quantity FROM inventory WHERE user_id=? AND card_name=?", (user_id, card_name)).fetchone()
+        if not row or row["quantity"] < 1:
+            return None
+        price = SELL_PRICES.get(row["rarity"], 5)
+        if row["quantity"] == 1:
+            conn.execute("DELETE FROM inventory WHERE user_id=? AND card_name=?", (user_id, card_name))
+        else:
+            conn.execute("UPDATE inventory SET quantity=quantity-1 WHERE user_id=? AND card_name=?", (user_id, card_name))
+        conn.execute("UPDATE users SET coins=coins+? WHERE user_id=?", (price, user_id))
+        return price
+
+def user_coins(user_id):
+    with connect() as conn:
+        row = conn.execute("SELECT coins FROM users WHERE user_id=?", (user_id,)).fetchone()
+        return row["coins"] if row else 0
 
 def set_time(user_id, field, value):
     if field not in {"last_doors", "last_timer", "last_daily"}:
@@ -143,18 +177,22 @@ async def give_card(user_id, message, daily=False):
     caption = (
         f"{prefix}: {card['name']}\n"
         f"Редкость: {card['rarity']}\n"
-        f"Количество: {owned}\n"
-        "Изображение из открытого источника"
+        f"Количество: {owned}"
     )
+    price = SELL_PRICES.get(card["rarity"], 5)
+    choice_markup = InlineKeyboardMarkup([[
+        InlineKeyboardButton("Забрать", callback_data=f"keep|{card['name']}"),
+        InlineKeyboardButton(f"Продать за {price}", callback_data=f"sell|{card['name']}"),
+    ]])
     try:
         image_url = await asyncio.to_thread(wiki_image_url, card["name"])
         if image_url:
-            await message.reply_photo(photo=image_url, caption=caption)
+            await message.reply_photo(photo=image_url, caption=caption, reply_markup=choice_markup)
             return
         log.warning("Wiki image not found for %s", card["name"])
     except Exception:
         log.exception("Could not load wiki image for %s", card["name"])
-    await message.reply_text(caption.replace("\nИзображение: DOORS Wiki", "\nФото пока недоступно."))
+    await message.reply_text(caption + "\nФото пока недоступно.", reply_markup=choice_markup)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     register(update.effective_user)
@@ -177,10 +215,13 @@ async def show_inventory(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not rows:
         await update.message.reply_text("Инвентарь пуст. Используй /doors.")
         return
-    await update.message.reply_text("\n".join(
-        ["Твой инвентарь:"] +
-        [f"• {r['card_name']} — {r['rarity']} ×{r['quantity']}" for r in rows]
-    ))
+    lines = ["Твой инвентарь:", f"Монеты: {user_coins(update.effective_user.id)}"]
+    sell_buttons = []
+    for r in rows:
+        lines.append(f"• {r['card_name']} — {r['rarity']} ×{r['quantity']}")
+        price = SELL_PRICES.get(r["rarity"], 5)
+        sell_buttons.append([InlineKeyboardButton(f"Продать {r['card_name']} ×1 за {price}", callback_data=f"sell|{r['card_name']}")])
+    await update.message.reply_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(sell_buttons))
 
 async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     register(update.effective_user)
@@ -189,6 +230,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"Профиль {update.effective_user.first_name}\n"
         f"Всего выпадений: {data['total_drops']}\n"
         f"Разных карточек: {len(inventory(update.effective_user.id))}\n"
+        f"Монеты: {user_coins(update.effective_user.id)}\n"
         f"Telegram ID: {update.effective_user.id}"
     )
 
@@ -239,22 +281,26 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         data = user_data(q.from_user.id)
         await q.message.reply_text(
             f"Профиль {q.from_user.first_name}\nВсего выпадений: {data['total_drops']}\n"
-            f"Разных карточек: {len(inventory(q.from_user.id))}"
+            f"Разных карточек: {len(inventory(q.from_user.id))}\nМонеты: {user_coins(q.from_user.id)}"
         )
     elif action == "timer":
         data = user_data(q.from_user.id)
-        timer_wait = remaining(data["last_timer"], TIMER_COOLDOWN)
-        if timer_wait:
-            await q.message.reply_text(
-                f"Кнопка таймера снова будет доступна через {fmt(timer_wait)}."
-            )
-            return
-        set_time(q.from_user.id, "last_timer", int(time.time()))
         wait = remaining(data["last_doors"], DOORS_COOLDOWN)
         await q.message.reply_text(
             f"До следующей карточки: {fmt(wait)}." if wait
             else "Карточка уже доступна! Используй /doors."
         )
+    elif action.startswith("keep|"):
+        await q.message.edit_reply_markup(reply_markup=None)
+        await q.message.reply_text("Монстр сохранён в инвентаре.")
+    elif action.startswith("sell|"):
+        card_name = action.split("|", 1)[1]
+        price = sell_card(q.from_user.id, card_name)
+        if price is None:
+            await q.message.reply_text("Этой карточки уже нет в инвентаре.")
+            return
+        await q.message.edit_reply_markup(reply_markup=None)
+        await q.message.reply_text(f"{card_name} продан за {price} монет. Баланс: {user_coins(q.from_user.id)}.")
     elif action == "top":
         with connect() as conn:
             rows = conn.execute(
