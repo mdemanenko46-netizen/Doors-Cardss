@@ -186,7 +186,7 @@ def fmt(seconds):
 # Fixed image links: no Wiki API request is needed.
 # Images are hosted by their original image providers; the links are stored in this repo.
 CARD_IMAGES = {
-    "Rush": "https://static.wikia.nocookie.net/doors-hard-mode/images/5/55/Rush-removebg-preview.png/revision/latest?cb=20241013142118",
+    "Rush": "https://static.wikia.nocookie.net/doors-entities-official/images/a/a2/Rush2.webp/revision/latest?cb=20250910183632",
     "Ambush": "https://i.etsystatic.com/41130491/r/il/38cafd/4722391271/il_fullxfull.4722391271_khjo.jpg",
     "Eyes": "https://static.wikia.nocookie.net/doors-game/images/a/a0/Eyeopt2.webp/revision/latest?cb=20250910030350",
     "Screech": "https://sxhodsrixg8meuri.public.blob.vercel-storage.com/fandom-lore/characters/doors-video-game/screech-8d4a72ff6cfd.jpg",
