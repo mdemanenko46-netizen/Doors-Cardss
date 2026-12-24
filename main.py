@@ -143,6 +143,17 @@ CARD_IMAGES = {
     "Screech": "https://sxhodsrixg8meuri.public.blob.vercel-storage.com/fandom-lore/characters/doors-video-game/screech-8d4a72ff6cfd.jpg",
     "Figure": "https://cdn.wikiwiki.jp/to/w/doors_jp/Figure/%3A%3Aattach/IMG_0033.webp?rev=18338f270d55d8106ac8625df61e3099&t=20241017104656",
     "A-60": "https://us-tuna-sounds-images.voicemod.net/5f6aee0a-cc0e-45b8-b53b-f202246e78fb-1665268959052.png",
+    "Seek": "https://sxhodsrixg8meuri.public.blob.vercel-storage.com/fandom-lore/characters/doors/seek-af0caa957138.jpg",
+    "Halt": "https://cdn.wikiwiki.jp/to/w/doors_jp/Halt/%3A%3Aref/IMG_0763.webp?rev=d706268c4c7d05ac698ce6ef8233c005&t=20250221120624",
+    "Dupe": "https://static.wikia.nocookie.net/doors-game/images/d/d0/DupeRenderNew.png/revision/latest?cb=20241004000611",
+    "Hide": "https://pbs.twimg.com/media/Fd76oMOUAAEHlox.jpg",
+    "Jack": "https://cdn.wikiwiki.jp/to/w/doors_jp/Jack/%3A%3Aref/IMG_0699.webp?rev=d3e2274fcde83c775bd915f5cce6b21b&t=20250218210837",
+    "Timothy": "https://media.distractify.com/brand-img/LeM00WYoa/0x0/timothy-monster-roblox-doors-1699028852909.jpg",
+    "Snare": "https://cdn.wikiwiki.jp/to/w/doors_jp/Snare/%3A%3Aattach/IMG_1944.png.webp?rev=70a38ac10817d985e1c14fb2b69b6e75&t=20250922081457",
+    "Dread": "https://images-wixmp-ed30a86b8c4ca887773594c2.wixmp.com/f/ad826b21-125d-4338-8bf8-2245a99246d5/di2rtje-f5bea87e-8540-4a03-9e3a-6c59702adfb4.jpg",
+    "Giggle": "https://static.wikia.nocookie.net/doors-game/images/5/51/GiggleRender3.png/revision/latest?cb=20240903001752",
+    "Grumble": "https://static.wikia.nocookie.net/doors-game/images/a/a4/GrumbleRender1.png/revision/latest?cb=20241228160643",
+    "Gloombats": "https://static.wikia.nocookie.net/doors-game/images/2/23/NewGloom2.png/revision/latest?cb=20250922053300",
 }
 
 def wiki_image_url(card_name):
