@@ -100,24 +100,20 @@ def fmt(seconds):
     m, s = divmod(seconds, 60)
     return f"{m} мин. {s} сек." if m else f"{s} сек."
 
+# Fixed image links: no Wiki API request is needed.
+# Images are hosted by their original image providers; the links are stored in this repo.
+CARD_IMAGES = {
+    "Rush": "https://static.wikia.nocookie.net/doors-hard-mode/images/5/55/Rush-removebg-preview.png/revision/latest?cb=20241013142118",
+    "Ambush": "https://i.etsystatic.com/41130491/r/il/38cafd/4722391271/il_fullxfull.4722391271_khjo.jpg",
+    "Eyes": "https://static.wikia.nocookie.net/doors-game/images/a/a0/Eyeopt2.webp/revision/latest?cb=20250910030350",
+    "Screech": "https://shapes.inc/_next/image?q=75&url=https%3A%2F%2Fsxhodsrixg8meuri.public.blob.vercel-storage.com%2Ffandom-lore%2Fcharacters%2Fdoors-video-game%2Fscreech-8d4a72ff6cfd.jpg&w=16",
+    "Figure": "https://cdn.wikiwiki.jp/to/w/doors_jp/Figure/%3A%3Aattach/IMG_0033.webp?rev=18338f270d55d8106ac8625df61e3099&t=20241017104656",
+    "A-60": "https://us-tuna-sounds-images.voicemod.net/5f6aee0a-cc0e-45b8-b53b-f202246e78fb-1665268959052.png",
+}
+
 def wiki_image_url(card_name):
-    """Find the card image through the DOORS Wiki MediaWiki API."""
-    title = urllib.parse.quote(card_name)
-    url = (
-        "https://doors-game.fandom.com/api.php?action=query&format=json"
-        "&prop=pageimages&piprop=thumbnail&pithumbsize=700&titles=" + title
-    )
-    request = urllib.request.Request(
-        url, headers={"User-Agent": "DoorsCardsBot/1.0 (Telegram card bot)"}
-    )
-    with urllib.request.urlopen(request, timeout=8) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    pages = payload.get("query", {}).get("pages", {})
-    for page in pages.values():
-        thumbnail = page.get("thumbnail", {})
-        if thumbnail.get("source"):
-            return thumbnail["source"]
-    return None
+    """Return a fixed image URL for a card, without calling a Wiki API."""
+    return CARD_IMAGES.get(card_name)
 
 def keyboard():
     return InlineKeyboardMarkup([
