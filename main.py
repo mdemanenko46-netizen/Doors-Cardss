@@ -1,8 +1,12 @@
+import asyncio
+import json
 import logging
 import os
 import random
 import sqlite3
 import time
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -95,6 +99,25 @@ def remaining(last, cooldown):
 def fmt(seconds):
     m, s = divmod(seconds, 60)
     return f"{m} мин. {s} сек." if m else f"{s} сек."
+
+def wiki_image_url(card_name):
+    """Find the card image through the DOORS Wiki MediaWiki API."""
+    title = urllib.parse.quote(card_name)
+    url = (
+        "https://doorswiki.com/api.php?action=query&format=json"
+        "&prop=pageimages&piprop=thumbnail&pithumbsize=700&titles=" + title
+    )
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "DoorsCardsBot/1.0 (Telegram card bot)"}
+    )
+    with urllib.request.urlopen(request, timeout=8) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    pages = payload.get("query", {}).get("pages", {})
+    for page in pages.values():
+        thumbnail = page.get("thumbnail", {})
+        if thumbnail.get("source"):
+            return thumbnail["source"]
+    return None
 
 def keyboard():
     return InlineKeyboardMarkup([
