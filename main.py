@@ -212,6 +212,13 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     elif action == "timer":
         data = user_data(q.from_user.id)
+        timer_wait = remaining(data["last_timer"], TIMER_COOLDOWN)
+        if timer_wait:
+            await q.message.reply_text(
+                f"Кнопка таймера снова будет доступна через {fmt(timer_wait)}."
+            )
+            return
+        set_time(q.from_user.id, "last_timer", int(time.time()))
         wait = remaining(data["last_doors"], DOORS_COOLDOWN)
         await q.message.reply_text(
             f"До следующей карточки: {fmt(wait)}." if wait
