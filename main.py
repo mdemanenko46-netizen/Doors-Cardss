@@ -144,9 +144,21 @@ async def give_card(user_id, message, daily=False):
     set_time(user_id, field, int(time.time()))
     owned = next((x["quantity"] for x in inventory(user_id) if x["card_name"] == card["name"]), 1)
     prefix = "Ежедневная награда" if daily else "Тебе выпала карточка"
-    await message.reply_text(
-        f"{prefix}: {card['name']}\nРедкость: {card['rarity']}\nКоличество: {owned}"
+    caption = (
+        f"{prefix}: {card['name']}\n"
+        f"Редкость: {card['rarity']}\n"
+        f"Количество: {owned}\n"
+        "Изображение: DOORS Wiki"
     )
+    try:
+        image_url = await asyncio.to_thread(wiki_image_url, card["name"])
+        if image_url:
+            await message.reply_photo(photo=image_url, caption=caption)
+            return
+        log.warning("Wiki image not found for %s", card["name"])
+    except Exception:
+        log.exception("Could not load wiki image for %s", card["name"])
+    await message.reply_text(caption.replace("\nИзображение: DOORS Wiki", "\nФото пока недоступно."))
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     register(update.effective_user)
