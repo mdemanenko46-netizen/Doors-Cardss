@@ -104,7 +104,7 @@ def wiki_image_url(card_name):
     """Find the card image through the DOORS Wiki MediaWiki API."""
     title = urllib.parse.quote(card_name)
     url = (
-        "https://doorswiki.com/api.php?action=query&format=json"
+        "https://doors-game.fandom.com/api.php?action=query&format=json"
         "&prop=pageimages&piprop=thumbnail&pithumbsize=700&titles=" + title
     )
     request = urllib.request.Request(
