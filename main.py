@@ -106,7 +106,7 @@ CARD_IMAGES = {
     "Rush": "https://static.wikia.nocookie.net/doors-hard-mode/images/5/55/Rush-removebg-preview.png/revision/latest?cb=20241013142118",
     "Ambush": "https://i.etsystatic.com/41130491/r/il/38cafd/4722391271/il_fullxfull.4722391271_khjo.jpg",
     "Eyes": "https://static.wikia.nocookie.net/doors-game/images/a/a0/Eyeopt2.webp/revision/latest?cb=20250910030350",
-    "Screech": "https://shapes.inc/_next/image?q=75&url=https%3A%2F%2Fsxhodsrixg8meuri.public.blob.vercel-storage.com%2Ffandom-lore%2Fcharacters%2Fdoors-video-game%2Fscreech-8d4a72ff6cfd.jpg&w=16",
+    "Screech": "https://sxhodsrixg8meuri.public.blob.vercel-storage.com/fandom-lore/characters/doors-video-game/screech-8d4a72ff6cfd.jpg",
     "Figure": "https://cdn.wikiwiki.jp/to/w/doors_jp/Figure/%3A%3Aattach/IMG_0033.webp?rev=18338f270d55d8106ac8625df61e3099&t=20241017104656",
     "A-60": "https://us-tuna-sounds-images.voicemod.net/5f6aee0a-cc0e-45b8-b53b-f202246e78fb-1665268959052.png",
 }
@@ -144,7 +144,7 @@ async def give_card(user_id, message, daily=False):
         f"{prefix}: {card['name']}\n"
         f"Редкость: {card['rarity']}\n"
         f"Количество: {owned}\n"
-        "Изображение: DOORS Wiki"
+        "Изображение из открытого источника"
     )
     try:
         image_url = await asyncio.to_thread(wiki_image_url, card["name"])
