@@ -1,5 +1,6 @@
 import asyncio
 import json
+import io
 import logging
 import os
 import random
@@ -60,8 +61,13 @@ def init_db():
             )
         """)
         columns = [row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()]
-        if "coins" not in columns:
-            conn.execute("ALTER TABLE users ADD COLUMN coins INTEGER NOT NULL DEFAULT 0")
+        for column, definition in {
+            "coins": "INTEGER NOT NULL DEFAULT 0",
+            "total_sold": "INTEGER NOT NULL DEFAULT 0",
+            "daily_claims": "INTEGER NOT NULL DEFAULT 0",
+        }.items():
+            if column not in columns:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS inventory (
                 user_id INTEGER NOT NULL,
@@ -113,7 +119,7 @@ def sell_card(user_id, card_name):
             conn.execute("DELETE FROM inventory WHERE user_id=? AND card_name=?", (user_id, card_name))
         else:
             conn.execute("UPDATE inventory SET quantity=quantity-1 WHERE user_id=? AND card_name=?", (user_id, card_name))
-        conn.execute("UPDATE users SET coins=coins+? WHERE user_id=?", (price, user_id))
+        conn.execute("UPDATE users SET coins=coins+?, total_sold=total_sold+1 WHERE user_id=?", (price, user_id))
         return price
 
 def user_coins(user_id):
@@ -126,6 +132,49 @@ def set_time(user_id, field, value):
         raise ValueError("Invalid field")
     with connect() as conn:
         conn.execute(f"UPDATE users SET {field}=? WHERE user_id=?", (value, user_id))
+
+def claim_cooldown(user_id, field, cooldown):
+    """Atomically checks and claims a cooldown, preventing rapid double claims."""
+    if field not in {"last_doors", "last_daily"}:
+        raise ValueError("Invalid cooldown field")
+    now = int(time.time())
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(f"SELECT {field} FROM users WHERE user_id=?", (user_id,)).fetchone()
+        last = row[field] if row else 0
+        wait = remaining(last, cooldown)
+        if wait:
+            return wait
+        conn.execute(f"UPDATE users SET {field}=? WHERE user_id=?", (now, user_id))
+        if field == "last_daily":
+            conn.execute("UPDATE users SET daily_claims=daily_claims+1 WHERE user_id=?", (user_id,))
+        return 0
+
+
+def total_owned(user_id):
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(quantity), 0) AS total FROM inventory WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        return row["total"]
+
+
+def top_text():
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT user_id, first_name, username, total_drops
+               FROM users WHERE total_drops > 0
+               ORDER BY total_drops DESC, user_id ASC LIMIT 10"""
+        ).fetchall()
+    if not rows:
+        return "Пока никто не получил карточки. Будь первым!"
+    lines = ["Топ игроков по количеству полученных карточек:"]
+    for i, row in enumerate(rows, 1):
+        name = row["first_name"] or (f"@{row['username']}" if row["username"] else f"Игрок {row['user_id']}")
+        lines.append(f"{i}. {name} — {row['total_drops']} карточек")
+    return "\n".join(lines)
+
 
 def remaining(last, cooldown):
     return max(0, cooldown - (int(time.time()) - last))
@@ -171,9 +220,8 @@ def keyboard():
     ])
 
 async def give_card(user_id, message, daily=False):
-    data = user_data(user_id)
     field, cooldown = ("last_daily", DAILY_COOLDOWN) if daily else ("last_doors", DOORS_COOLDOWN)
-    wait = remaining(data[field], cooldown)
+    wait = claim_cooldown(user_id, field, cooldown)
     if wait:
         await message.reply_text(
             f"Следующая награда будет доступна через {fmt(wait)}." if daily
@@ -182,7 +230,6 @@ async def give_card(user_id, message, daily=False):
         return
     card = random.choices(CARDS, weights=[c["weight"] for c in CARDS], k=1)[0]
     add_card(user_id, card)
-    set_time(user_id, field, int(time.time()))
     owned = next((x["quantity"] for x in inventory(user_id) if x["card_name"] == card["name"]), 1)
     prefix = "Ежедневная награда" if daily else "Тебе выпала карточка"
     caption = (
@@ -196,13 +243,26 @@ async def give_card(user_id, message, daily=False):
         InlineKeyboardButton(f"Продать за {price}", callback_data=f"sell|{card['name']}"),
     ]])
     try:
-        image_url = await asyncio.to_thread(wiki_image_url, card["name"])
+        image_url = wiki_image_url(card["name"])
         if image_url:
-            await message.reply_photo(photo=image_url, caption=caption, reply_markup=choice_markup)
+            def download_image():
+                request = urllib.request.Request(
+                    image_url,
+                    headers={"User-Agent": "Mozilla/5.0 DoorsCardsBot/1.0"},
+                )
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    content_type = response.headers.get("Content-Type", "")
+                    image_data = response.read()
+                if not content_type.startswith("image/"):
+                    raise ValueError(f"URL returned non-image content: {content_type}")
+                return io.BytesIO(image_data)
+            photo = await asyncio.to_thread(download_image)
+            photo.name = f"{card['name'].lower().replace('-', '_')}.jpg"
+            await message.reply_photo(photo=photo, caption=caption, reply_markup=choice_markup)
             return
-        log.warning("Wiki image not found for %s", card["name"])
+        log.warning("Image URL not configured for %s", card["name"])
     except Exception:
-        log.exception("Could not load wiki image for %s", card["name"])
+        log.exception("Could not download/send image for %s", card["name"])
     await message.reply_text(caption + "\nФото пока недоступно.", reply_markup=choice_markup)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -237,10 +297,14 @@ async def show_inventory(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     register(update.effective_user)
     data = user_data(update.effective_user.id)
+    rows = inventory(update.effective_user.id)
     await update.message.reply_text(
         f"Профиль {update.effective_user.first_name}\n"
-        f"Всего выпадений: {data['total_drops']}\n"
-        f"Разных карточек: {len(inventory(update.effective_user.id))}\n"
+        f"Всего получено карточек: {data['total_drops']}\n"
+        f"Карточек сейчас в инвентаре: {total_owned(update.effective_user.id)}\n"
+        f"Разных видов в коллекции: {len(rows)}\n"
+        f"Продано карточек: {data['total_sold']}\n"
+        f"Получено ежедневных наград: {data['daily_claims']}\n"
         f"Монеты: {user_coins(update.effective_user.id)}\n"
         f"Telegram ID: {update.effective_user.id}"
     )
@@ -260,18 +324,8 @@ async def timer(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 async def top(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    with connect() as conn:
-        rows = conn.execute(
-            "SELECT first_name, username, total_drops FROM users ORDER BY total_drops DESC LIMIT 10"
-        ).fetchall()
-    if not rows:
-        await update.message.reply_text("Пока игроков нет.")
-        return
-    lines = ["Топ игроков по количеству выпадений:"]
-    for i, row in enumerate(rows, 1):
-        name = row["first_name"] or ("@" + row["username"] if row["username"] else "Игрок")
-        lines.append(f"{i}. {name} — {row['total_drops']}")
-    await update.message.reply_text("\n".join(lines))
+    register(update.effective_user)
+    await update.message.reply_text(top_text())
 
 async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
@@ -284,15 +338,27 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await give_card(q.from_user.id, q.message, daily=True)
     elif action == "inventory":
         rows = inventory(q.from_user.id)
-        text = "Инвентарь пуст." if not rows else "\n".join(
-            f"• {r['card_name']} — {r['rarity']} ×{r['quantity']}" for r in rows
-        )
-        await q.message.reply_text(text)
+        if not rows:
+            await q.message.reply_text(f"Инвентарь пуст. Монеты: {user_coins(q.from_user.id)}")
+        else:
+            lines = ["Твой инвентарь:", f"Монеты: {user_coins(q.from_user.id)}"]
+            buttons_list = []
+            for r in rows:
+                lines.append(f"• {r['card_name']} — {r['rarity']} ×{r['quantity']}")
+                price = SELL_PRICES.get(r["rarity"], 5)
+                buttons_list.append([InlineKeyboardButton(
+                    f"Продать {r['card_name']} ×1 за {price}",
+                    callback_data=f"sell|{r['card_name']}"
+                )])
+            await q.message.reply_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(buttons_list))
     elif action == "profile":
         data = user_data(q.from_user.id)
         await q.message.reply_text(
             f"Профиль {q.from_user.first_name}\nВсего выпадений: {data['total_drops']}\n"
-            f"Разных карточек: {len(inventory(q.from_user.id))}\nМонеты: {user_coins(q.from_user.id)}"
+            f"Карточек в инвентаре: {total_owned(q.from_user.id)}\n"
+            f"Разных видов: {len(inventory(q.from_user.id))}\n"
+            f"Продано: {data['total_sold']}\nЕжедневных наград: {data['daily_claims']}\n"
+            f"Монеты: {user_coins(q.from_user.id)}"
         )
     elif action == "timer":
         data = user_data(q.from_user.id)
@@ -313,15 +379,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.message.edit_reply_markup(reply_markup=None)
         await q.message.reply_text(f"{card_name} продан за {price} монет. Баланс: {user_coins(q.from_user.id)}.")
     elif action == "top":
-        with connect() as conn:
-            rows = conn.execute(
-                "SELECT first_name, username, total_drops FROM users ORDER BY total_drops DESC LIMIT 10"
-            ).fetchall()
-        lines = ["Топ игроков:"]
-        for i, row in enumerate(rows, 1):
-            name = row["first_name"] or ("@" + row["username"] if row["username"] else "Игрок")
-            lines.append(f"{i}. {name} — {row['total_drops']}")
-        await q.message.reply_text("\n".join(lines))
+        await q.message.reply_text(top_text())
 
 async def post_init(app: Application):
     init_db()
