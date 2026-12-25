@@ -114,7 +114,15 @@ def add_card(user_id, card):
         """, (user_id, card["name"], card["rarity"]))
         conn.execute("UPDATE users SET total_drops=total_drops+1 WHERE user_id=?", (user_id,))
 
-SELL_PRICES = {"Common": 5, "Rare": 15, "Epic": 40, "Legendary": 100, "Mythic": 300}
+SELL_PRICES = {"Common": 5, "Rare": 15, "Epic": 40, "Legendary": 100, "Mythic": 300, "Secret": 600}
+COIN_REWARDS = {
+    "Common": (10, 50),
+    "Rare": (100, 200),
+    "Epic": (300, 500),
+    "Legendary": (1250, 3500),
+    "Mythic": (4000, 5400),
+    "Secret": (6000, 9000),
+}
 DIAMOND_DROP_CHANCE = 0.02  # 2% chance on every card drop
 
 def sell_card(user_id, card_name):
@@ -129,6 +137,10 @@ def sell_card(user_id, card_name):
             conn.execute("UPDATE inventory SET quantity=quantity-1 WHERE user_id=? AND card_name=?", (user_id, card_name))
         conn.execute("UPDATE users SET coins=coins+?, total_sold=total_sold+1 WHERE user_id=?", (price, user_id))
         return price
+
+def add_coins(user_id, amount):
+    with connect() as conn:
+        conn.execute("UPDATE users SET coins=coins+? WHERE user_id=?", (amount, user_id))
 
 def user_coins(user_id):
     with connect() as conn:
@@ -264,6 +276,9 @@ async def give_card(user_id, message, daily=False):
         return
     card = random.choices(CARDS, weights=[c["weight"] for c in CARDS], k=1)[0]
     add_card(user_id, card)
+    coin_min, coin_max = COIN_REWARDS.get(card["rarity"], (10, 50))
+    coins_found = random.randint(coin_min, coin_max)
+    add_coins(user_id, coins_found)
     diamonds_found = 0
     if random.random() < DIAMOND_DROP_CHANCE:
         diamonds_found = random.randint(1, 2)
@@ -273,6 +288,7 @@ async def give_card(user_id, message, daily=False):
     caption = (
         f"{prefix}: {card['name']}\n"
         f"Редкость: {card['rarity']}\n"
+        f"Награда: +{coins_found} монет\n"
         f"Количество: {owned}"
     )
     if diamonds_found:
