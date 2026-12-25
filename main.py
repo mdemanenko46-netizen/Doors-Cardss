@@ -181,6 +181,53 @@ def delete_cached_card_photo(card_name):
     with connect() as conn:
         conn.execute("DELETE FROM card_photos WHERE card_name=?", (card_name,))
 
+
+async def send_card_preview(message, user_id, card_name):
+    owned = next((r for r in inventory(user_id) if r["card_name"] == card_name), None)
+    if not owned:
+        await message.reply_text("Этого монстра больше нет в инвентаре.")
+        return
+    caption = (
+        f"Монстр: {card_name}\\n"
+        f"Редкость: {owned['rarity']}\\n"
+        f"Количество: {owned['quantity']}"
+    )
+    photo_id = cached_card_photo(card_name)
+    if photo_id:
+        try:
+            await message.reply_photo(photo=photo_id, caption=caption)
+            return
+        except Exception:
+            log.warning("Cached Telegram photo failed for preview %s; refreshing it", card_name)
+            delete_cached_card_photo(card_name)
+    image_url = wiki_image_url(card_name)
+    if image_url:
+        try:
+            def download_image():
+                request = urllib.request.Request(
+                    image_url,
+                    headers={"User-Agent": "Mozilla/5.0 DoorsCardsBot/1.0"},
+                )
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    content_type = response.headers.get("Content-Type", "")
+                    image_data = response.read()
+                if not content_type.startswith("image/"):
+                    raise ValueError(f"URL returned non-image content: {content_type}")
+                with Image.open(io.BytesIO(image_data)) as source:
+                    output = io.BytesIO()
+                    source.convert("RGB").save(output, format="JPEG", quality=90)
+                    output.seek(0)
+                return output
+            photo = await asyncio.to_thread(download_image)
+            photo.name = f"{card_name.lower().replace('-', '_')}.jpg"
+            sent = await message.reply_photo(photo=photo, caption=caption)
+            if sent.photo:
+                save_card_photo(card_name, sent.photo[-1].file_id)
+            return
+        except Exception:
+            log.exception("Could not load preview image for %s", card_name)
+    await message.reply_text(caption + "\\nФото пока недоступно.")
+
 def set_time(user_id, field, value):
     if field not in {"last_doors", "last_timer", "last_daily"}:
         raise ValueError("Invalid field")
@@ -384,6 +431,7 @@ async def show_inventory(update: Update, context: ContextTypes.DEFAULT_TYPE):
     for r in rows:
         lines.append(f"• {r['card_name']} — {r['rarity']} ×{r['quantity']}")
         low, high = SELL_PRICE_RANGES.get(r["rarity"], (5, 25))
+        sell_buttons.append([InlineKeyboardButton("Посмотреть", callback_data=f"view|{r['card_name']}")])
         sell_buttons.append([InlineKeyboardButton(f"Продать {r['card_name']} ×1 за {low}–{high}", callback_data=f"sell|{r['card_name']}")])
     await update.message.reply_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(sell_buttons))
 
@@ -456,6 +504,10 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 lines.append(f"• {r['card_name']} — {r['rarity']} ×{r['quantity']}")
                 low, high = SELL_PRICE_RANGES.get(r["rarity"], (5, 25))
                 buttons_list.append([InlineKeyboardButton(
+                    "Посмотреть",
+                    callback_data=f"view|{r['card_name']}"
+                )])
+                buttons_list.append([InlineKeyboardButton(
                     f"Продать {r['card_name']} ×1 за {low}–{high}",
                     callback_data=f"sell|{r['card_name']}"
                 )])
@@ -474,6 +526,9 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif action.startswith("keep|"):
         await q.message.edit_reply_markup(reply_markup=None)
         await q.message.reply_text("Монстр сохранён в инвентаре.")
+    elif action.startswith("view|"):
+        card_name = action.split("|", 1)[1]
+        await send_card_preview(q.message, q.from_user.id, card_name)
     elif action.startswith("sell|"):
         card_name = action.split("|", 1)[1]
         price = sell_card(q.from_user.id, card_name)
