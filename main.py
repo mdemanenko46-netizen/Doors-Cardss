@@ -9,6 +9,7 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from PIL import Image
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
@@ -255,7 +256,14 @@ async def give_card(user_id, message, daily=False):
                     image_data = response.read()
                 if not content_type.startswith("image/"):
                     raise ValueError(f"URL returned non-image content: {content_type}")
-                return io.BytesIO(image_data)
+                # Telegram photo uploads require a supported photo format.
+                # Convert WebP and other source formats to JPEG before sending.
+                with Image.open(io.BytesIO(image_data)) as source:
+                    converted = source.convert("RGB")
+                    output = io.BytesIO()
+                    converted.save(output, format="JPEG", quality=90)
+                    output.seek(0)
+                return output
             photo = await asyncio.to_thread(download_image)
             photo.name = f"{card['name'].lower().replace('-', '_')}.jpg"
             await message.reply_photo(photo=photo, caption=caption, reply_markup=choice_markup)
