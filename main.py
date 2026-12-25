@@ -19,7 +19,6 @@ log = logging.getLogger("doors-cards")
 
 DB_PATH = Path(os.getenv("DATABASE_PATH", "doors_cards.sqlite3"))
 DOORS_COOLDOWN = 300
-TIMER_COOLDOWN = 360
 DAILY_COOLDOWN = 86400
 
 CARDS = [
@@ -317,19 +316,34 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"Telegram ID: {update.effective_user.id}"
     )
 
+async def update_live_timer(message, user_id):
+    """Updates the same Telegram message every 5 seconds using the server timestamp."""
+    try:
+        while True:
+            data = user_data(user_id)
+            wait = remaining(data["last_doors"], DOORS_COOLDOWN)
+            if wait <= 0:
+                await message.edit_text("Карточка уже доступна! Используй /doors.")
+                return
+            await message.edit_text(f"До следующей карточки: {fmt(wait)}.")
+            await asyncio.sleep(min(5, wait))
+    except Exception:
+        log.exception("Could not update live timer message")
+
+
+async def send_live_timer(message, user_id):
+    data = user_data(user_id)
+    wait = remaining(data["last_doors"], DOORS_COOLDOWN)
+    if wait <= 0:
+        await message.reply_text("Карточка уже доступна! Используй /doors.")
+        return
+    sent = await message.reply_text(f"До следующей карточки: {fmt(wait)}.")
+    asyncio.create_task(update_live_timer(sent, user_id))
+
+
 async def timer(update: Update, context: ContextTypes.DEFAULT_TYPE):
     register(update.effective_user)
-    data = user_data(update.effective_user.id)
-    wait = remaining(data["last_timer"], TIMER_COOLDOWN)
-    if wait:
-        await update.message.reply_text(f"/timer снова будет доступна через {fmt(wait)}.")
-        return
-    set_time(update.effective_user.id, "last_timer", int(time.time()))
-    doors_wait = remaining(data["last_doors"], DOORS_COOLDOWN)
-    await update.message.reply_text(
-        f"До следующей карточки: {fmt(doors_wait)}." if doors_wait
-        else "Карточка уже доступна! Используй /doors."
-    )
+    await send_live_timer(update.message, update.effective_user.id)
 
 async def top(update: Update, context: ContextTypes.DEFAULT_TYPE):
     register(update.effective_user)
@@ -369,12 +383,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"Монеты: {user_coins(q.from_user.id)}"
         )
     elif action == "timer":
-        data = user_data(q.from_user.id)
-        wait = remaining(data["last_doors"], DOORS_COOLDOWN)
-        await q.message.reply_text(
-            f"До следующей карточки: {fmt(wait)}." if wait
-            else "Карточка уже доступна! Используй /doors."
-        )
+        await send_live_timer(q.message, q.from_user.id)
     elif action.startswith("keep|"):
         await q.message.edit_reply_markup(reply_markup=None)
         await q.message.reply_text("Монстр сохранён в инвентаре.")
