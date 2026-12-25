@@ -63,6 +63,7 @@ def init_db():
         columns = [row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()]
         for column, definition in {
             "coins": "INTEGER NOT NULL DEFAULT 0",
+            "diamonds": "INTEGER NOT NULL DEFAULT 0",
             "total_sold": "INTEGER NOT NULL DEFAULT 0",
             "daily_claims": "INTEGER NOT NULL DEFAULT 0",
         }.items():
@@ -75,6 +76,12 @@ def init_db():
                 rarity TEXT NOT NULL,
                 quantity INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (user_id, card_name)
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS card_photos (
+                card_name TEXT PRIMARY KEY,
+                file_id TEXT NOT NULL
             )
         """)
 
@@ -108,6 +115,7 @@ def add_card(user_id, card):
         conn.execute("UPDATE users SET total_drops=total_drops+1 WHERE user_id=?", (user_id,))
 
 SELL_PRICES = {"Common": 5, "Rare": 15, "Epic": 40, "Legendary": 100, "Mythic": 300}
+DIAMOND_DROP_CHANCE = 0.02  # 2% chance on every card drop
 
 def sell_card(user_id, card_name):
     with connect() as conn:
@@ -126,6 +134,32 @@ def user_coins(user_id):
     with connect() as conn:
         row = conn.execute("SELECT coins FROM users WHERE user_id=?", (user_id,)).fetchone()
         return row["coins"] if row else 0
+
+def user_diamonds(user_id):
+    with connect() as conn:
+        row = conn.execute("SELECT diamonds FROM users WHERE user_id=?", (user_id,)).fetchone()
+        return row["diamonds"] if row else 0
+
+def add_diamonds(user_id, amount):
+    with connect() as conn:
+        conn.execute("UPDATE users SET diamonds=diamonds+? WHERE user_id=?", (amount, user_id))
+
+def cached_card_photo(card_name):
+    with connect() as conn:
+        row = conn.execute("SELECT file_id FROM card_photos WHERE card_name=?", (card_name,)).fetchone()
+        return row["file_id"] if row else None
+
+def save_card_photo(card_name, file_id):
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO card_photos(card_name, file_id) VALUES (?, ?) "
+            "ON CONFLICT(card_name) DO UPDATE SET file_id=excluded.file_id",
+            (card_name, file_id),
+        )
+
+def delete_cached_card_photo(card_name):
+    with connect() as conn:
+        conn.execute("DELETE FROM card_photos WHERE card_name=?", (card_name,))
 
 def set_time(user_id, field, value):
     if field not in {"last_doors", "last_timer", "last_daily"}:
@@ -230,6 +264,10 @@ async def give_card(user_id, message, daily=False):
         return
     card = random.choices(CARDS, weights=[c["weight"] for c in CARDS], k=1)[0]
     add_card(user_id, card)
+    diamonds_found = 0
+    if random.random() < DIAMOND_DROP_CHANCE:
+        diamonds_found = random.randint(1, 2)
+        add_diamonds(user_id, diamonds_found)
     owned = next((x["quantity"] for x in inventory(user_id) if x["card_name"] == card["name"]), 1)
     prefix = "Ежедневная награда" if daily else "Тебе выпала карточка"
     caption = (
@@ -237,11 +275,26 @@ async def give_card(user_id, message, daily=False):
         f"Редкость: {card['rarity']}\n"
         f"Количество: {owned}"
     )
+    if diamonds_found:
+        caption += f"\n💎 Бонус: +{diamonds_found} алмаза!"
+
     price = SELL_PRICES.get(card["rarity"], 5)
     choice_markup = InlineKeyboardMarkup([[
         InlineKeyboardButton("Забрать", callback_data=f"keep|{card['name']}"),
         InlineKeyboardButton(f"Продать за {price}", callback_data=f"sell|{card['name']}"),
     ]])
+    # Telegram file_id is cached after the first successful upload, so every
+    # player receives the same Telegram-hosted photo instead of downloading
+    # the original image source on every drop.
+    photo_id = cached_card_photo(card["name"])
+    if photo_id:
+        try:
+            await message.reply_photo(photo=photo_id, caption=caption, reply_markup=choice_markup)
+            return
+        except Exception:
+            log.warning("Cached Telegram photo failed for %s; refreshing it", card["name"])
+            delete_cached_card_photo(card["name"])
+
     try:
         image_url = wiki_image_url(card["name"])
         if image_url:
@@ -255,18 +308,27 @@ async def give_card(user_id, message, daily=False):
                     image_data = response.read()
                 if not content_type.startswith("image/"):
                     raise ValueError(f"URL returned non-image content: {content_type}")
-                # Telegram photo uploads require a supported photo format.
-                # Convert WebP and other source formats to JPEG before sending.
                 with Image.open(io.BytesIO(image_data)) as source:
                     converted = source.convert("RGB")
                     output = io.BytesIO()
                     converted.save(output, format="JPEG", quality=90)
                     output.seek(0)
                 return output
-            photo = await asyncio.to_thread(download_image)
-            photo.name = f"{card['name'].lower().replace('-', '_')}.jpg"
-            await message.reply_photo(photo=photo, caption=caption, reply_markup=choice_markup)
-            return
+
+            last_error = None
+            for attempt in range(3):
+                try:
+                    photo = await asyncio.to_thread(download_image)
+                    photo.name = f"{card['name'].lower().replace('-', '_')}.jpg"
+                    sent = await message.reply_photo(photo=photo, caption=caption, reply_markup=choice_markup)
+                    if sent.photo:
+                        save_card_photo(card["name"], sent.photo[-1].file_id)
+                    return
+                except Exception as exc:
+                    last_error = exc
+                    if attempt < 2:
+                        await asyncio.sleep(1)
+            raise last_error
         log.warning("Image URL not configured for %s", card["name"])
     except Exception:
         log.exception("Could not download/send image for %s", card["name"])
@@ -293,7 +355,7 @@ async def show_inventory(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not rows:
         await update.message.reply_text("Инвентарь пуст. Используй /doors.")
         return
-    lines = ["Твой инвентарь:", f"Монеты: {user_coins(update.effective_user.id)}"]
+    lines = ["Твой инвентарь:", f"Монеты: {user_coins(update.effective_user.id)}", f"Алмазы: 💎 {user_diamonds(update.effective_user.id)}"]
     sell_buttons = []
     for r in rows:
         lines.append(f"• {r['card_name']} — {r['rarity']} ×{r['quantity']}")
@@ -313,6 +375,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"Продано карточек: {data['total_sold']}\n"
         f"Получено ежедневных наград: {data['daily_claims']}\n"
         f"Монеты: {user_coins(update.effective_user.id)}\n"
+        f"Алмазы: 💎 {user_diamonds(update.effective_user.id)}\n"
         f"Telegram ID: {update.effective_user.id}"
     )
 
@@ -361,9 +424,9 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif action == "inventory":
         rows = inventory(q.from_user.id)
         if not rows:
-            await q.message.reply_text(f"Инвентарь пуст. Монеты: {user_coins(q.from_user.id)}")
+            await q.message.reply_text(f"Инвентарь пуст. Монеты: {user_coins(q.from_user.id)}\nАлмазы: 💎 {user_diamonds(q.from_user.id)}")
         else:
-            lines = ["Твой инвентарь:", f"Монеты: {user_coins(q.from_user.id)}"]
+            lines = ["Твой инвентарь:", f"Монеты: {user_coins(q.from_user.id)}", f"Алмазы: 💎 {user_diamonds(q.from_user.id)}"]
             buttons_list = []
             for r in rows:
                 lines.append(f"• {r['card_name']} — {r['rarity']} ×{r['quantity']}")
@@ -380,7 +443,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"Карточек в инвентаре: {total_owned(q.from_user.id)}\n"
             f"Разных видов: {len(inventory(q.from_user.id))}\n"
             f"Продано: {data['total_sold']}\nЕжедневных наград: {data['daily_claims']}\n"
-            f"Монеты: {user_coins(q.from_user.id)}"
+            f"Монеты: {user_coins(q.from_user.id)}\nАлмазы: 💎 {user_diamonds(q.from_user.id)}"
         )
     elif action == "timer":
         await send_live_timer(q.message, q.from_user.id)
