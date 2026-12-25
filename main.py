@@ -242,7 +242,7 @@ def fmt(seconds):
 CARD_IMAGES = {
     "Rush": "https://static.wikia.nocookie.net/doors-entities-official/images/a/a2/Rush2.webp/revision/latest?cb=20250910183632",
     "Ambush": "https://i.etsystatic.com/41130491/r/il/38cafd/4722391271/il_fullxfull.4722391271_khjo.jpg",
-    "Eyes": "https://static.wikia.nocookie.net/doors-game/images/a/a0/Eyeopt2.webp/revision/latest?cb=20250910030350",
+    "Eyes": "https://media.sketchfab.com/models/e4c6b522992d4063928b7a45bc8e5eb7/thumbnails/1776e0e2f7f24ea3b7daa75fe61c2b0f/c2c1e7c3b81d410782c56b3cdd22135a.jpeg",
     "Screech": "https://sxhodsrixg8meuri.public.blob.vercel-storage.com/fandom-lore/characters/doors-video-game/screech-8d4a72ff6cfd.jpg",
     "Figure": "https://cdn.wikiwiki.jp/to/w/doors_jp/Figure/%3A%3Aattach/IMG_0033.webp?rev=18338f270d55d8106ac8625df61e3099&t=20241017104656",
     "A-60": "https://us-tuna-sounds-images.voicemod.net/5f6aee0a-cc0e-45b8-b53b-f202246e78fb-1665268959052.png",
