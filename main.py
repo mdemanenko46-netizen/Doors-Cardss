@@ -188,8 +188,8 @@ async def send_card_preview(message, user_id, card_name):
         await message.reply_text("Этого монстра больше нет в инвентаре.")
         return
     caption = (
-        f"Монстр: {card_name}\\n"
-        f"Редкость: {owned['rarity']}\\n"
+        f"Монстр: {card_name}\n"
+        f"Редкость: {owned['rarity']}\n"
         f"Количество: {owned['quantity']}"
     )
     photo_id = cached_card_photo(card_name)
@@ -226,7 +226,7 @@ async def send_card_preview(message, user_id, card_name):
             return
         except Exception:
             log.exception("Could not load preview image for %s", card_name)
-    await message.reply_text(caption + "\\nФото пока недоступно.")
+    await message.reply_text(caption + "\nФото пока недоступно.")
 
 def set_time(user_id, field, value):
     if field not in {"last_doors", "last_timer", "last_daily"}:
