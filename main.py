@@ -114,7 +114,14 @@ def add_card(user_id, card):
         """, (user_id, card["name"], card["rarity"]))
         conn.execute("UPDATE users SET total_drops=total_drops+1 WHERE user_id=?", (user_id,))
 
-SELL_PRICES = {"Common": 5, "Rare": 15, "Epic": 40, "Legendary": 100, "Mythic": 300, "Secret": 600}
+SELL_PRICE_RANGES = {
+    "Common": (5, 25),
+    "Rare": (50, 100),
+    "Epic": (150, 250),
+    "Legendary": (625, 1750),
+    "Mythic": (2000, 2700),
+    "Secret": (3000, 4500),
+}
 COIN_REWARDS = {
     "Common": (10, 50),
     "Rare": (100, 200),
@@ -130,7 +137,8 @@ def sell_card(user_id, card_name):
         row = conn.execute("SELECT rarity, quantity FROM inventory WHERE user_id=? AND card_name=?", (user_id, card_name)).fetchone()
         if not row or row["quantity"] < 1:
             return None
-        price = SELL_PRICES.get(row["rarity"], 5)
+        low, high = SELL_PRICE_RANGES.get(row["rarity"], (5, 25))
+        price = random.randint(low, high)
         if row["quantity"] == 1:
             conn.execute("DELETE FROM inventory WHERE user_id=? AND card_name=?", (user_id, card_name))
         else:
@@ -294,10 +302,10 @@ async def give_card(user_id, message, daily=False):
     if diamonds_found:
         caption += f"\n💎 Бонус: +{diamonds_found} алмаза!"
 
-    price = SELL_PRICES.get(card["rarity"], 5)
+    sell_low, sell_high = SELL_PRICE_RANGES.get(card["rarity"], (5, 25))
     choice_markup = InlineKeyboardMarkup([[
         InlineKeyboardButton("Забрать", callback_data=f"keep|{card['name']}"),
-        InlineKeyboardButton(f"Продать за {price}", callback_data=f"sell|{card['name']}"),
+        InlineKeyboardButton(f"Продать ({sell_low}–{sell_high})", callback_data=f"sell|{card['name']}"),
     ]])
     # Telegram file_id is cached after the first successful upload, so every
     # player receives the same Telegram-hosted photo instead of downloading
@@ -375,8 +383,8 @@ async def show_inventory(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sell_buttons = []
     for r in rows:
         lines.append(f"• {r['card_name']} — {r['rarity']} ×{r['quantity']}")
-        price = SELL_PRICES.get(r["rarity"], 5)
-        sell_buttons.append([InlineKeyboardButton(f"Продать {r['card_name']} ×1 за {price}", callback_data=f"sell|{r['card_name']}")])
+        low, high = SELL_PRICE_RANGES.get(r["rarity"], (5, 25))
+        sell_buttons.append([InlineKeyboardButton(f"Продать {r['card_name']} ×1 за {low}–{high}", callback_data=f"sell|{r['card_name']}")])
     await update.message.reply_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(sell_buttons))
 
 async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -446,9 +454,9 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             buttons_list = []
             for r in rows:
                 lines.append(f"• {r['card_name']} — {r['rarity']} ×{r['quantity']}")
-                price = SELL_PRICES.get(r["rarity"], 5)
+                low, high = SELL_PRICE_RANGES.get(r["rarity"], (5, 25))
                 buttons_list.append([InlineKeyboardButton(
-                    f"Продать {r['card_name']} ×1 за {price}",
+                    f"Продать {r['card_name']} ×1 за {low}–{high}",
                     callback_data=f"sell|{r['card_name']}"
                 )])
             await q.message.reply_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(buttons_list))
